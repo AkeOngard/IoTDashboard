@@ -174,7 +174,9 @@ docker restart iot-app
   แกะจากแอป) Toshiba เปลี่ยนระบบเมื่อไรอาจใช้ไม่ได้ทันที
 - ใส่รหัสผ่านผิด แอปจะรอ 15 นาทีก่อนลองใหม่ เพื่อไม่ให้บัญชีโดนล็อก
 - กินแรม Pi เพิ่มราว 20 MB และ thread ของ Azure SDK อีก 4 ตัว — import เฉพาะเมื่อเปิด `toshiba`
-- ถ้าสั่งแล้วแอร์ทำงาน แต่หน้าเว็บขึ้นว่าคำสั่งล้มเหลว ให้เพิ่ม `COMMAND_TIMEOUT` เป็น `10`
+- คำสั่งแอร์รอการตอบกลับได้ **20 วินาที** (Matter ยังรอ `COMMAND_TIMEOUT` 5 วินาทีเหมือนเดิม) เพราะค่าใหม่
+  ต้องวิ่งผ่าน cloud ไปแอร์แล้วกลับมาอีกรอบ ถ้าช้ากว่านั้นจะขึ้นแดงก่อน แต่ถ้าแอร์ตอบกลับมาภายใน 2 นาที
+  ข้อความแดงจะถูกแทนด้วย "สั่งงานสำเร็จแล้ว" ไม่ต้องเพิ่ม `COMMAND_TIMEOUT` เอง
 - **แอร์ที่หลุด** (ไฟดับ, ถอดปลั๊ก, Wi-Fi adapter ดับ) ขึ้นไอคอน Wi-Fi ขีดฆ่า — cloud ไม่แจ้งเรื่องนี้เอง
   dashboard จึงดูจาก `LastConnectionTime` ของแต่ละเครื่องตอนเชื่อมต่อ และจับเวลาข้อความที่แอร์ส่งมาหลังจากนั้น
   แอร์ที่ปกติดีติดต่อราวทุก 15 นาที เงียบเกิน `TOSHIBA_OFFLINE_MINUTES` (45) ถือว่าหลุด พอส่งอะไรมาก็กลับเป็นออนไลน์
@@ -243,7 +245,7 @@ make db-upgrade    # ALTER EXTENSION timescaledb UPDATE ในทุก database
 | `COMPOSE_PROFILES` | *(ว่าง)* | `matter` = รัน matter-server ในเครื่องนี้ · `tunnel` = Cloudflare Tunnel |
 | `IOT_ADAPTER` | `mock` | `matter` · `tuya` · `toshiba` · `hybrid` · `mock` · หลายตัวคั่นด้วย comma เช่น `matter,toshiba` |
 | `MATTER_WS_URL` | `ws://127.0.0.1:5580/ws` | endpoint ของ python-matter-server |
-| `COMMAND_TIMEOUT` | `5.0` | วินาทีที่รอ state echo ก่อนถือว่าคำสั่งล้มเหลว |
+| `COMMAND_TIMEOUT` | `5.0` | วินาทีที่รอ state echo ก่อนถือว่าคำสั่งล้มเหลว (ขั้นต่ำ — adapter ที่ผ่าน cloud ขอรอนานกว่านี้ได้ เช่น Toshiba 20) |
 | `TUYA_ACCESS_ID` / `_SECRET` / `_UID` | *(ว่าง)* | ใช้เมื่อ adapter เป็น `tuya`/`hybrid` |
 | `TUYA_POLL_SECONDS` | `15` | บังคับขั้นต่ำ 10 วินาที (rate limit) |
 | `TOSHIBA_USERNAME` / `_PASSWORD` | *(ว่าง)* | บัญชี Toshiba Home AC Control ใช้เมื่อ adapter มี `toshiba` · รหัสผ่านควรเก็บเป็นไฟล์ secret |
@@ -315,7 +317,10 @@ make db-upgrade    # ALTER EXTENSION timescaledb UPDATE ในทุก database
 
 **คำสั่งเป็น pending → confirmed | failed** — ไม่มีจุดไหนที่ถือว่ากดแล้วสำเร็จ
 UI แสดงค่าที่สั่ง (optimistic) แต่จะยืนยันก็ต่อเมื่ออุปกรณ์ echo ค่ากลับมาเองเท่านั้น
-ถ้าเงียบเกิน `COMMAND_TIMEOUT` จะเด้ง toast แดงและ rollback ค่าที่แสดง
+ถ้าเงียบเกิน `COMMAND_TIMEOUT` (หรือเวลาที่ adapter ขอ เช่น Toshiba 20 วินาที) จะเด้ง toast แดงและ rollback
+ค่าที่แสดง ถ้าอุปกรณ์ตอบค่านั้นกลับมาภายหลังภายใน 2 นาที จะส่ง `confirmed` ที่มี `"late": true` และ toast แดง
+ถูกแทนด้วย toast สำเร็จ ส่วนกรณีที่ไม่มี echo แต่ค่าปัจจุบันตรงกับที่สั่งอยู่แล้ว (อุปกรณ์รายงานเฉพาะเมื่อค่าเปลี่ยน)
+นับว่าสำเร็จ
 `latency_ms` ที่ติดมากับ event `confirmed` คือ latency จริงตั้งแต่กดจนอุปกรณ์ตอบ
 
 **Adapter เป็น seam เดียวของระบบ** ([app/adapters/base.py](app/adapters/base.py)) —

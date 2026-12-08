@@ -112,6 +112,12 @@ MAX_BACKOFF_SECONDS = 600.0
 class ToshibaAdapter:
     name = "toshiba"
     on_devices_changed = None
+    #: Seconds the hub waits for an AC to report a command back. The library
+    #: changes nothing locally when it sends: the new state only arrives once
+    #: the AC has applied it and told the cloud, which told us -- regularly
+    #: more than the 5 s that suits Matter on the LAN. The hub still accepts
+    #: an echo that arrives after this, and then reports success late.
+    confirm_timeout = 20.0
 
     def __init__(self) -> None:
         self._username = settings.toshiba_username

@@ -129,6 +129,9 @@ window.I18N = {
   "บนเครื่องที่รัน dashboard แล้วกราฟจะขึ้นเอง": "on the machine running the dashboard and the chart will appear",
   "สั่งงานไม่สำเร็จ": "Command failed",
   "ไม่ทราบสาเหตุ": "unknown reason",
+  "อุปกรณ์ไม่ตอบกลับภายใน {s} วินาที": "no reply from the device within {s} seconds",
+  "สั่งงานสำเร็จแล้ว": "Command worked",
+  "อุปกรณ์ตอบกลับช้ากว่าปกติ": "the device answered later than usual",
   "ส่งคำสั่งไม่ได้": "Couldn't send the command",
 
   "ค่าที่แสดง": "Reading shown",

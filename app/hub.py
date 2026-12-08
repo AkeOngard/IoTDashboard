@@ -44,6 +44,12 @@ RESYNC_DELAY = 0.3
 #: one burst is how a Zigbee mesh starts dropping packets.
 BULK_GAP = 0.15
 
+#: How long a command that timed out may still be confirmed by a late echo.
+#: A cloud round trip can outlast any sensible timeout now and then; when the
+#: device does report the value after all, the operator should hear that it
+#: worked rather than be left with "failed" for something that happened.
+LATE_ECHO_SECONDS = 120.0
+
 
 class _Pending:
     __slots__ = ("target", "started", "task")
@@ -75,6 +81,9 @@ class Hub:
         self._devices: dict[str, Device] = {}
         self._states: dict[tuple[str, Capability], StateEvent] = {}
         self._pending: dict[tuple[str, Capability], _Pending] = {}
+        # Timed-out commands still open to a late echo: target, when it was
+        # sent, and until when an echo still counts.
+        self._late: dict[tuple[str, Capability], tuple[Any, float, float]] = {}
         self._subscribers: set[asyncio.Queue[dict]] = set()
         self._adapter_connected = False
         self._lock = asyncio.Lock()
@@ -92,6 +101,7 @@ class Hub:
             if pending.task:
                 pending.task.cancel()
         self._pending.clear()
+        self._late.clear()
         for task in [self._resync, *self._bulk]:
             if task is not None:
                 task.cancel()
@@ -295,6 +305,7 @@ class Hub:
         previous = self._pending.pop(key, None)
         if previous and previous.task:
             previous.task.cancel()
+        self._late.pop(key, None)
 
         pending = _Pending(target=value, started=time.time())
         self._pending[key] = pending
@@ -324,7 +335,9 @@ class Hub:
             )
             raise
 
-        pending.task = asyncio.create_task(self._expire(key, value))
+        pending.task = asyncio.create_task(
+            self._expire(key, value, self._confirm_timeout(device_id))
+        )
         return {
             "status": "pending",
             "device_id": device_id,
@@ -332,13 +345,38 @@ class Hub:
             "value": value,
         }
 
-    async def _expire(self, key: tuple[str, Capability], value: Any) -> None:
+    def _confirm_timeout(self, device_id: str) -> float:
+        """How long to wait for this device's echo.
+
+        COMMAND_TIMEOUT suits Matter, where the echo comes back over the LAN
+        in well under a second. A cloud backend can declare that it needs
+        longer (`confirm_timeout`): Toshiba's goes phone -> cloud -> AC ->
+        cloud -> here, and regularly takes more than 5 seconds.
+        """
+        adapter: Any = self._adapter
+        route = getattr(adapter, "route", None)
+        if route is not None:
+            with contextlib.suppress(CommandError):
+                adapter = route(device_id)
+        return max(self._timeout, getattr(adapter, "confirm_timeout", None) or 0.0)
+
+    async def _expire(self, key: tuple[str, Capability], value: Any, timeout: float) -> None:
         with contextlib.suppress(asyncio.CancelledError):
-            await asyncio.sleep(self._timeout)
-            if self._pending.pop(key, None) is None:
+            await asyncio.sleep(timeout)
+            pending = self._pending.pop(key, None)
+            if pending is None:
                 return
             device_id, cap = key
+            # No echo, yet the device already reports the value asked for:
+            # the command was for what it was already doing. A device only
+            # reports a change, so this is the one case where silence is right
+            # -- e.g. 25 -> 26 -> 25 tapped faster than the AC applied the 26.
+            current = self._states.get(key)
+            if current is not None and _matches(cap, value, current.value):
+                await self._confirm(device_id, cap, current.value, pending.started)
+                return
             log.warning("command timed out: %s %s -> %r", device_id, cap.value, value)
+            self._late[key] = (value, pending.started, time.time() + LATE_ECHO_SECONDS)
             await self._broadcast(
                 {
                     "type": "command",
@@ -346,9 +384,24 @@ class Hub:
                     "device_id": device_id,
                     "capability": cap.value,
                     "value": value,
-                    "reason": "no state echo within %gs" % self._timeout,
+                    "reason": "no state echo within %gs" % timeout,
                 }
             )
+
+    async def _confirm(
+        self, device_id: str, cap: Capability, value: Any, started: float, late: bool = False
+    ) -> None:
+        message = {
+            "type": "command",
+            "status": "confirmed",
+            "device_id": device_id,
+            "capability": cap.value,
+            "value": value,
+            "latency_ms": round((time.time() - started) * 1000),
+        }
+        if late:
+            message["late"] = True
+        await self._broadcast(message)
 
     # ----------------------------------------------------- adapter callbacks
 
@@ -371,16 +424,16 @@ class Hub:
             self._pending.pop(key, None)
             if pending.task:
                 pending.task.cancel()
-            await self._broadcast(
-                {
-                    "type": "command",
-                    "status": "confirmed",
-                    "device_id": event.device_id,
-                    "capability": event.capability.value,
-                    "value": event.value,
-                    "latency_ms": round((time.time() - pending.started) * 1000),
-                }
-            )
+            await self._confirm(event.device_id, event.capability, event.value, pending.started)
+        elif pending is None and key in self._late:
+            target, started, until = self._late[key]
+            if time.time() > until:
+                del self._late[key]
+            elif _matches(event.capability, target, event.value):
+                # Reported "failed" already; it worked after all. Say so.
+                del self._late[key]
+                log.info("late echo: %s %s -> %r", event.device_id, event.capability.value, event.value)
+                await self._confirm(event.device_id, event.capability, event.value, started, late=True)
 
         # Suppress duplicate telemetry so idle sensors do not spam every client.
         if previous is not None and previous.value == event.value and pending is None:

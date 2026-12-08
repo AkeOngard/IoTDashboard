@@ -259,10 +259,24 @@ function dashboard() {
         } else {
           delete this.pending[k];
           if (msg.status === 'failed') {
-            this.toast('error', tr('สั่งงานไม่สำเร็จ'), `${this.nameOf(msg.device_id)} — ${msg.reason || tr('ไม่ทราบสาเหตุ')}`);
+            this.toast('error', tr('สั่งงานไม่สำเร็จ'), `${this.nameOf(msg.device_id)} — ${this.failReason(msg.reason)}`, k);
+          } else if (msg.late) {
+            // It was reported failed, then the device answered after all
+            // (a cloud round trip can outlast the wait). Take the error back.
+            this.toasts = this.toasts.filter(t => t.key !== k);
+            this.toast('ok', tr('สั่งงานสำเร็จแล้ว'),
+                       `${this.nameOf(msg.device_id)} — ${tr('อุปกรณ์ตอบกลับช้ากว่าปกติ')}`);
           }
         }
       }
+    },
+
+    /** The hub's reason for a failed command, in the viewer's language
+     *  where it is one we know; adapters' own messages pass through. */
+    failReason(reason) {
+      const echo = /^no state echo within ([\d.]+)s$/.exec(reason || '');
+      if (echo) return tr('อุปกรณ์ไม่ตอบกลับภายใน {s} วินาที', { s: echo[1] });
+      return reason || tr('ไม่ทราบสาเหตุ');
     },
 
     key: (id, cap) => `${id}|${cap}`,
@@ -2218,9 +2232,11 @@ function dashboard() {
       return tr('{n} จุด · ช่วงละ {bucket}', { n: data.points.length, bucket });
     },
 
-    toast(kind, title, body) {
+    /** key, optional, names what the toast is about, so a later message
+     *  about the same thing can take it back. */
+    toast(kind, title, body, key) {
       const id = ++this._toastSeq;
-      this.toasts.push({ id, kind, title, body });
+      this.toasts.push({ id, kind, title, body, key });
       setTimeout(() => { this.toasts = this.toasts.filter(t => t.id !== id); }, 6000);
     },
 

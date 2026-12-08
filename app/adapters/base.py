@@ -39,5 +39,7 @@ class DeviceAdapter(Protocol):
         """Send a command. Raises CommandError if it could not be delivered.
 
         Returning successfully means *sent*, not *applied* -- confirmation is
-        the hub's job, driven by the state echo that follows.
+        the hub's job, driven by the state echo that follows. An adapter whose
+        echo is slower than COMMAND_TIMEOUT (a cloud round trip) can say how
+        long to wait with a `confirm_timeout` attribute, in seconds.
         """
