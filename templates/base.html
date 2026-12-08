@@ -196,6 +196,10 @@
 
     .field { height: 44px; width: 100%; padding: 0 12px; border-radius: 12px; font-size: 16px; color: var(--text); background: var(--tile); border: 1px solid var(--line-strong); outline: none; }
     .field:focus { border-color: var(--accent); }
+    /* A select's list is drawn by the browser, not on the pane: on Windows it
+       came out white, with the field's light text on it and unreadable. Give
+       the options the page's own solid colours. */
+    .field option, .field optgroup { background-color: var(--bg); color: var(--text); }
 
     /* The toggle: a real button, its knob springing across. */
     .toggle { position: relative; flex: none; width: 46px; height: 28px; border-radius: 999px; background: var(--track); transition: background-color .2s ease; }
